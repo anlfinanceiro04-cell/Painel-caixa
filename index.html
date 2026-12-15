@@ -591,7 +591,7 @@ details.rg-card summary{cursor:pointer;font-weight:var(--cds-font-weight-medium)
       <div class="rg-card" style="margin-top:12px">
         <h3>Importar planilha</h3>
         <p class="rg-sub">Aceita .xlsx, .xls ou .csv. Para cada base importada, as linhas das mesmas lojas e datas são substituídas pelas da planilha; as demais continuam como estão.</p>
-        <p class="rg-sub">Também aceita as planilhas de rotina como vocês já usam, sem mudar nada: <b>Brindes</b> (aba “Brindes organizados”), <b>Cancelamentos de salão</b> (com o “Mapa autorizador” para filial vazia) e <b>Cancelamentos delivery</b> (abas “SISTEMA” e “IFOOD”). Abas de resumo e conferência são ignoradas.</p>
+        <p class="rg-sub">Também aceita as planilhas de rotina como vocês já usam, sem mudar nada: <b>Brindes</b> (aba “Brindes organizados”), <b>Cancelamentos de salão</b> (com o “Mapa autorizador” para filial vazia) , <b>Cancelamentos delivery</b> (abas “SISTEMA” e “IFOOD”), <b>Faturamento</b> (aba “Detalhe por forma”) e <b>Compra direta</b> (extrato do caixa financeiro, que alimenta os lançamentos e o resumo por dia). Abas de resumo e conferência são ignoradas.</p>
         <div class="rg-imp-drop" id="imp-drop">
           <input type="file" id="imp-file" accept=".xlsx,.xls,.csv" hidden>
           <span class="rg-imp-drop-ic" aria-hidden="true">📄</span>
@@ -2373,6 +2373,57 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
         });
         if (!sis) conta('sem a aba SISTEMA no arquivo: “no sistema” marcado como não');
         return rows;
+      }},
+    {k: 'vendas', nome: 'Faturamento (detalhe por forma)',
+      cab: ['Loja', 'Dia', 'Total do dia'],
+      conv(linhas, conta, livro) {
+        // colunas da planilha → forma de pagamento do painel; colunas "(fora)" e totais não entram
+        const FORMAS = [[/^pagamento online ifood/, 'PAGAMENTO ONLINE IFOOD'], [/^credito/, 'CARTAO CREDITO'], [/^debito/, 'CARTAO DEBITO'], [/^pix/, 'PIX'],
+          [/^voucher/, 'VOUCHER'], [/^dinheiro/, 'DINHEIRO'], [/^a prazo|^venda a prazo/, 'VENDA A PRAZO'], [/^ifood cupom/, 'IFOOD CUPOM'],
+          [/^delivery direto/, 'DELIVERY DIRETO'], [/^sem forma/, 'SEM FORMA DE PAGAMENTO'], [/^brinde aniversariante$/, 'BRINDE ANIVERSARIANTE']];
+        const m = String(livro.arquivo || '').match(/(20\d{2})[-_.](\d{2})/);
+        const anos = (D.vendas || []).map((r) => r.data).filter(Boolean).sort();
+        const anoPadrao = m ? m[1] : (anos.length ? anos[anos.length - 1].slice(0, 4) : String(new Date().getFullYear()));
+        const rows = [];
+        linhas.forEach((l) => {
+          const lojaTxt = txt(col(l, 'Loja'));
+          if (!lojaTxt || /^TOTAL/i.test(lojaTxt)) return;
+          const dia = col(l, 'Dia');
+          let iso = null;
+          const dm = txt(dia).match(/^(\d{1,2})\/(\d{1,2})$/);
+          if (dm) iso = anoPadrao + '-' + dm[2].padStart(2, '0') + '-' + dm[1].padStart(2, '0');
+          else { const d = dataHora(dia); iso = d && d.iso; }
+          if (!iso) { conta('linha sem data'); return; }
+          const loja = lojaDe(lojaTxt);
+          Object.keys(l).forEach((h) => {
+            const f = FORMAS.find(([re]) => re.test(norm(h)));
+            if (!f) return;
+            const v = numero(l[h]);
+            if (v) rows.push({loja, data: iso, forma: f[1], valor: Math.round(v * 100) / 100});
+          });
+        });
+        if (!m) conta('ano tirado da base atual (' + anoPadrao + '); o nome do arquivo não traz ano-mês');
+        return rows;
+      }},
+    {k: 'compra_linhas', nome: 'Compra direta (caixa financeiro)',
+      cab: ['Data', 'Descrição', 'Filial', 'Valor', 'Situação'],
+      conv(linhas, conta) {
+        const MOTIVO = {'CMO/VALE TRASPOTE': 'CMO/VALE TRANSPORTE', 'CMO/VALE TRANSP': 'CMO/VALE TRANSPORTE', 'REEMBOLSO': 'DEVOLUÇÃO E REEMBOLSO', 'DEVOLUCAO E REEMBOLSO': 'DEVOLUÇÃO E REEMBOLSO', 'SEGURANCA': 'SEGURANÇA', 'CMO/ALIMENTACAO': 'CMO/ALIMENTAÇÃO'};
+        const linhasOut = [];
+        linhas.forEach((l) => {
+          const d = dataHora(col(l, 'Data'));
+          const valor = numero(col(l, 'Valor'));
+          if (!d && valor == null) return;
+          if (!d) { conta('linha sem data'); return; }
+          let mot = up(col(l, 'Motivo') || col(l, 'Categoria') || col(l, 'Tipo') || l.__EMPTY);
+          mot = MOTIVO[mot] || mot || 'OUTROS';
+          if (!txt(col(l, 'Motivo') || col(l, 'Categoria') || col(l, 'Tipo') || l.__EMPTY)) conta('lançamento sem motivo (entrou como OUTROS)');
+          linhasOut.push({loja: lojaDe(col(l, 'Filial')), data: d.iso, motivo: mot, descricao: txt(col(l, 'Descrição')),
+            valor: Math.round(Math.abs(valor || 0) * 100) / 100, fonte: 'Gerenciador (CAIXA FINANCEIRO)'});
+        });
+        const resumo = agrupa(linhasOut.map((r) => ({loja: r.loja, data: r.data, motivo: r.motivo, valor: r.valor, qtd: 1, fonte: 'Gerenciador financeiro · CAIXA FINANCEIRO'})),
+          ['loja', 'data', 'motivo'], ['valor', 'qtd']);
+        return {compra_linhas: linhasOut, compra_direta: resumo};
       }}
   ];
 
@@ -2389,16 +2440,21 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
         return {nome, linhas: X.utils.sheet_to_json(ws, {defval: null, raw: true}),
           cab: (X.utils.sheet_to_json(ws, {header: 1, range: 0})[0] || []).map((c) => String(c == null ? '' : c).trim())};
       });
+      livro.arquivo = arquivo.name;
       const rotina = livro.some((a) => ROTINAS.some((r) => tem(a.cab, r.cab)));
       livro.forEach(({nome, linhas, cab}) => {
         const rt = ROTINAS.find((r) => tem(cab, r.cab));
         if (rt) {
           const prob = {};
-          const rows = rt.conv(linhas, (p) => { prob[p] = (prob[p] || 0) + 1; }, livro);
-          const lc = lojaCol(rt.k);
-          if (lc === 'loja') rows.forEach((r) => { if (r.loja && lojasOk.size && !lojasOk.has(r.loja)) prob['loja não cadastrada (' + r.loja + ')'] = (prob['loja não cadastrada (' + r.loja + ')'] || 0) + 1; });
-          if (!rows.length) { itens.push({nome, k: rt.k, erro: 'Aba sem linhas.'}); return; }
-          itens.push({nome, k: rt.k, rows, prob, formato: rt.nome});
+          const saida = rt.conv(linhas, (p) => { prob[p] = (prob[p] || 0) + 1; }, livro);
+          const porBase = Array.isArray(saida) ? {[rt.k]: saida} : saida;
+          Object.keys(porBase).forEach((k, i) => {
+            const rows = porBase[k];
+            const pb = i === 0 ? prob : {};
+            if (lojaCol(k) === 'loja') rows.forEach((r) => { if (r.loja && lojasOk.size && !lojasOk.has(r.loja)) pb['loja não cadastrada (' + r.loja + ')'] = (pb['loja não cadastrada (' + r.loja + ')'] || 0) + 1; });
+            if (!rows.length) { itens.push({nome, k, erro: 'Aba sem linhas.'}); return; }
+            itens.push({nome, k, rows, prob: pb, formato: rt.nome});
+          });
           return;
         }
         const k = reconhece(nome, cab);
