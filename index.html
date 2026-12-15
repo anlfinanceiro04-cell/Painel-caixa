@@ -133,6 +133,10 @@ details.rg-card summary{cursor:pointer;font-weight:var(--cds-font-weight-medium)
 .rg-kpi[data-farol="ok"] .rg-k-ic{background:rgba(30,158,100,.12)}
 .rg-kpi[data-farol="warn"] .rg-k-ic{background:rgba(242,178,51,.18)}
 .rg-kpi[data-farol="bad"] .rg-k-ic{background:rgba(217,72,72,.12)}
+/* cor fixa do valor por categoria */
+.rg-kpi.rg-cor-fat .rg-k-v{color:#1e9e64}
+.rg-kpi.rg-cor-br .rg-k-v{color:#c98a0c}
+.rg-kpi.rg-cor-cancel .rg-k-v,.rg-kpi.rg-cor-qb .rg-k-v{color:#d94848}
 /* tabela por loja: percentuais viram etiquetas coloridas */
 .rg-table td.rg-s-ok,.rg-table td.rg-s-warn,.rg-table td.rg-s-bad{font-weight:600}
 .rg-table td.rg-s-ok::before,.rg-table td.rg-s-warn::before,.rg-table td.rg-s-bad::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:1px}
@@ -1913,6 +1917,11 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
   const TXT = {ok: 'Dentro da meta', warn: 'Atenção', bad: 'Acima do limite'};
   function iconeDe(txt) { for (const [re, ic] of ICONES) if (re.test(txt)) return ic; return '📊'; }
   function farolDe(el) { return ['bad', 'warn', 'ok'].find((k) => el.classList.contains('rg-s-' + k)) || ''; }
+  // Cor fixa do valor por categoria: faturamento verde, brindes amarelo, cancelamentos e quebras vermelho.
+  const CORES = [
+    [/^faturamento/i, 'rg-cor-fat'], [/brinde|controláve|refeiç/i, 'rg-cor-br'],
+    [/cancel/i, 'rg-cor-cancel'], [/quebra|diferença negativa/i, 'rg-cor-qb']
+  ];
   // Cartões sem meta: zero fica verde, qualquer valor acima de zero fica amarelo.
   const ZERO_OK = /pendente|quebra|diferença negativa/i;
   const TXT_ZERO = {ok: 'Zerado', warn: 'Verificar'};
@@ -1938,6 +1947,8 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
     ic.textContent = iconeDe(lbl.textContent);
     card.insertBefore(top, lbl);
     top.append(ic, lbl);
+    const cor = CORES.find(([re]) => re.test(lbl.textContent.trim()));
+    if (cor) card.classList.add(cor[1]);
     let el = card.querySelector('[data-meta]');
     const zero = !el && ZERO_OK.test(lbl.textContent);
     if (zero) el = card.querySelector('.rg-k-v');
