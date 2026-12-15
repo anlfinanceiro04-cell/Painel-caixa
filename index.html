@@ -591,6 +591,7 @@ details.rg-card summary{cursor:pointer;font-weight:var(--cds-font-weight-medium)
       <div class="rg-card" style="margin-top:12px">
         <h3>Importar planilha</h3>
         <p class="rg-sub">Aceita .xlsx, .xls ou .csv. Para cada base importada, as linhas das mesmas lojas e datas são substituídas pelas da planilha; as demais continuam como estão.</p>
+        <p class="rg-sub">Também aceita as planilhas de rotina como vocês já usam, sem mudar nada: <b>Brindes</b> (aba “Brindes organizados”), <b>Cancelamentos de salão</b> (com o “Mapa autorizador” para filial vazia) e <b>Cancelamentos delivery</b> (abas “SISTEMA” e “IFOOD”). Abas de resumo e conferência são ignoradas.</p>
         <div class="rg-imp-drop" id="imp-drop">
           <input type="file" id="imp-file" accept=".xlsx,.xls,.csv" hidden>
           <span class="rg-imp-drop-ic" aria-hidden="true">📄</span>
@@ -2230,6 +2231,151 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
     return {rows, prob};
   }
 
+  // ---------- planilhas de rotina (formato próprio do financeiro) ----------
+  const up = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const txt = (v) => (v == null ? '' : String(v).trim());
+  const tem = (cab, lista) => lista.every((c) => cab.some((h) => up(h) === up(c)));
+  const col = (l, nome) => { const k = Object.keys(l).find((h) => up(h) === up(nome)); return k == null ? null : l[k]; };
+  const titulo = (s) => txt(s).toLowerCase().replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase());
+  const frase = (s) => { s = txt(s).toLowerCase(); return s.charAt(0).toUpperCase() + s.slice(1); };
+  const ALIAS = {'CA 01': 'MAPOLI', 'RB 01': 'ROBS', 'BG 08': 'BG 08 E 09', 'BG 09': 'BG 08 E 09', 'CASARIA': 'MAPOLI', "ROB'S": 'ROBS'};
+  function lojaDe(v) {
+    let s = up(v);
+    if (!s) return null;
+    s = s.replace(/^(BG|IS|CA|RB)\s*0?(\d+)$/, (m, a, n) => a + ' ' + n.padStart(2, '0'));
+    if (ALIAS[s]) return ALIAS[s];
+    if (lojasOk.has(s)) return s;
+    const l = (D.lojas || []).find((x) => { const n = up(x.nome); return n === s || n.startsWith(s) || s.startsWith(n); });
+    return l ? l.loja : s;
+  }
+  function dataHora(v) {
+    if (typeof v === 'number') {
+      const d = new Date(Math.round((v - 25569) * 86400000));
+      const p = (n) => String(n).padStart(2, '0');
+      return {iso: d.toISOString().slice(0, 10), dm: p(d.getUTCDate()) + '/' + p(d.getUTCMonth() + 1), hm: p(d.getUTCHours()) + ':' + p(d.getUTCMinutes())};
+    }
+    const s = txt(v);
+    let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (m) { const a = m[3].length === 2 ? '20' + m[3] : m[3]; return {iso: a + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'), dm: m[1].padStart(2, '0') + '/' + m[2].padStart(2, '0'), hm: m[4] ? m[4].padStart(2, '0') + ':' + m[5] : ''}; }
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+    if (m) return {iso: m[1] + '-' + m[2] + '-' + m[3], dm: m[3] + '/' + m[2], hm: m[4] ? m[4] + ':' + m[5] : ''};
+    return null;
+  }
+  const nId = (v) => txt(v).replace(/^0+/, '');
+  const MOT_SALAO = {1: 'Desistência', 2: 'Troca de produto', 3: 'Erro operacional', 4: 'Falta de produto', 5: 'Teste operacional', 6: 'Duplicidade operacional'};
+  const MOT_DELIV = {1: 'Desistência/cliente não localizado', 2: 'Atraso', 3: 'Erro operacional', 4: 'Falta de produto', 5: 'Erro entregador', 6: 'Teste de sistema'};
+  const motNum = (s) => { const m = up(s).match(/MOT(?:IVO)?\s*0?(\d+)/); return m ? +m[1] : null; };
+  function agrupa(lista, chave, soma) {
+    const m = new Map();
+    lista.forEach((r) => {
+      const k = chave.map((c) => r[c]).join('|');
+      const a = m.get(k);
+      if (a) soma.forEach((c) => { a[c] = Math.round((a[c] + r[c]) * 100) / 100; });
+      else m.set(k, Object.assign({}, r));
+    });
+    return [...m.values()];
+  }
+  const ROTINAS = [
+    {k: 'brindes', nome: 'Brindes organizados',
+      cab: ['FILIAL', 'Motivo', 'Data', 'Valor', 'STATUS CRUZAMENTO'],
+      conv(linhas, conta) {
+        const rows = [];
+        linhas.forEach((l) => {
+          const valor = numero(col(l, 'Valor'));
+          const d = dataHora(col(l, 'Data'));
+          if (valor == null && !d) return;
+          if (!d) { conta('linha sem data'); return; }
+          const loja = lojaDe(col(l, 'FILIAL') || col(l, 'LOJA'));
+          const mot = up(col(l, 'Motivo'));
+          const tipo = /ANIVERS/.test(mot) ? 'Aniversariante' : /FUNCION|COLABORADOR/.test(mot) ? 'Consumo funcionários' : /TAXA/.test(mot) ? 'Taxa extra' : /PRESENTE/.test(mot) ? 'Presente' : 'Empresa parceira';
+          const rv = up(col(l, 'REVALIDAÇÃO (FORMULÁRIO + KONCLUI + TELEGRAM)') || col(l, 'REVALIDAÇÃO'));
+          const st = up(col(l, 'STATUS CRUZAMENTO'));
+          const just = txt(col(l, 'JUSTIFICATIVA'));
+          let status;
+          if (tipo === 'Consumo funcionários' || /^NAO SE APLICA/.test(rv) || /^NAO SE APLICA/.test(st)) status = 'Não se aplica (funcionário)';
+          else if (/^ANIVERSARIANTE\s*\S*\s*OK/.test(rv) || /^JUSTIFICADO/.test(rv)) status = 'Justificado';
+          else if (/^ANIVERSARIANTE/.test(rv) || /^PROVAVEL/.test(rv)) status = 'Conferir';
+          else if (/^SEM JUSTIFICATIVA|^NAO JUSTIFICADO/.test(rv)) status = 'Não justificado';
+          else if (/^OK/.test(st)) status = 'Justificado';
+          else if (/^NAO JUSTIFICADO|^NAO ENCONTRADO/.test(st)) status = 'Não justificado';
+          else if (/^SEM FORMULARIO/.test(st)) status = just ? 'Justificado (só anotação)' : 'Não justificado';
+          else if (/^CONFERIR|^PROVAVEL/.test(st)) status = 'Conferir';
+          else status = just ? 'Justificado' : 'Não justificado';
+          rows.push({loja, data: d.iso, tipo, status, valor: valor || 0, qtd: 1});
+        });
+        return agrupa(rows, ['loja', 'data', 'tipo', 'status'], ['valor', 'qtd']);
+      }},
+    {k: 'cancel_salao', nome: 'Cancelamentos de salão',
+      cab: ['Filial', 'Produto', 'Comanda', 'Valor total', 'Data', 'Data/hora estorno', 'Autorizador', 'Motivo'],
+      conv(linhas, conta, livro) {
+        const mapa = {};
+        const aut = livro.find((a) => tem(a.cab, ['AUTORIZADOR', 'FILIAL']) && !tem(a.cab, ['Comanda']));
+        if (aut) aut.linhas.forEach((l) => { const n = up(col(l, 'AUTORIZADOR')), f = lojaDe(col(l, 'FILIAL')); if (n && f && !mapa[n]) mapa[n] = f; });
+        (D.cancel_salao || []).forEach((r) => { const n = up(r.autorizador); if (n && !mapa[n]) mapa[n] = r.loja; });
+        const rows = [];
+        linhas.forEach((l) => {
+          const valor = numero(col(l, 'Valor total'));
+          if (valor == null && !txt(col(l, 'Produto'))) return;
+          const d = dataHora(col(l, 'Data'));
+          if (!d) { conta('linha sem data'); return; }
+          const e0 = col(l, 'Data/hora estorno');
+          const e = dataHora(e0);
+          if (e && typeof e0 === 'number') e.hm = ''; // estorno do Teknisa: o dia já vem certo em "Data"
+          const autor = txt(col(l, 'Autorizador'));
+          let loja = lojaDe(col(l, 'Filial'));
+          if (!loja) { loja = mapa[up(autor)] || null; if (!loja) conta('filial vazia e autorizador sem loja conhecida'); }
+          const n = motNum(col(l, 'Motivo'));
+          // estorno de madrugada (00:31 às 05:59) conta no dia anterior, como o painel já fazia ("movidos")
+          let data = d.iso, regra = false;
+          const min = e && e.hm ? +e.hm.slice(0, 2) * 60 + +e.hm.slice(3) : null;
+          if (min != null && min > 30 && min < 360) {
+            const ant = new Date(Date.UTC(+e.iso.slice(0, 4), +e.iso.slice(5, 7) - 1, +e.iso.slice(8, 10) - 1)).toISOString().slice(0, 10);
+            data = ant; regra = true;
+          }
+          rows.push({loja, data, estorno: e ? (e.dm + (e.hm ? ' ' + e.hm : '')) : '', regra,
+            comanda: txt(col(l, 'Comanda')), produto: txt(col(l, 'Produto')).replace(/^\d{1,2}:\d{2}\s*-\s*/, ''),
+            qtd: numero(col(l, 'Qtde.')) || 1, valor: valor || 0, motivo: MOT_SALAO[n] || 'Não classificado', autorizador: titulo(autor)});
+        });
+        return rows;
+      }},
+    {k: 'cancel_delivery', nome: 'Cancelamentos delivery (sistema)',
+      cab: ['Filial', 'Data/Hora', 'Nr. pedido', 'Tipo', 'Total do pedido', 'Motivo'],
+      conv(linhas, conta) {
+        const rows = [];
+        linhas.forEach((l) => {
+          const canal0 = up(col(l, 'Tipo'));
+          if (!canal0) { if (txt(col(l, 'Filial'))) conta('linhas de “item cancelado” sem canal ignoradas (como já era no painel)'); return; }
+          const d = dataHora(col(l, 'Data/Hora'));
+          if (!d) { conta('linha sem data'); return; }
+          const n = motNum(col(l, 'Motivo'));
+          rows.push({loja: lojaDe(col(l, 'Filial')), data: d.iso, motivo: MOT_DELIV[n] || '(sem motivo)',
+            canal: canal0 === 'D. DIRETO' || canal0 === 'D.DIRETO' ? 'DELIVERY DIRETO' : canal0, valor: numero(col(l, 'Total do pedido')) || 0, pedidos: 1});
+        });
+        return agrupa(rows, ['loja', 'data', 'motivo', 'canal'], ['valor', 'pedidos']);
+      }},
+    {k: 'ifood_portal', nome: 'Cancelamentos portal iFood',
+      cab: ['Nome da loja', 'Id do pedido', 'Data e hora do pedido', 'Motivo do cancelamento', 'Origem do cancelamento'],
+      conv(linhas, conta, livro) {
+        const sis = livro.find((a) => tem(a.cab, ['Nr. pedido', 'Tipo']));
+        const ids = new Set(sis ? sis.linhas.map((l) => nId(col(l, 'Nr. pedido'))).filter(Boolean) : []);
+        const antes = new Map((D.ifood_portal || []).map((r) => [r.loja_ifood + '|' + r.data + '|' + Math.round(r.valor * 100), r.no_sistema]));
+        const rows = [];
+        linhas.forEach((l) => {
+          const loja = txt(col(l, 'Nome da loja'));
+          if (!loja) return;
+          const d = dataHora(col(l, 'Data e hora do pedido'));
+          if (!d) { conta('linha sem data'); return; }
+          const valor = numero(col(l, 'Valor total do cancelamento com entrega (R$)'));
+          const v = valor == null ? numero(col(l, 'Valor do pedido (R$)')) || 0 : valor;
+          const k = loja + '|' + d.iso + '|' + Math.round(v * 100);
+          rows.push({loja_ifood: loja, data: d.iso, motivo: frase(col(l, 'Motivo do cancelamento')), origem: frase(col(l, 'Origem do cancelamento')),
+            valor: v, no_sistema: antes.has(k) ? antes.get(k) : ids.has(nId(col(l, 'Id do pedido')))});
+        });
+        if (!sis) conta('sem a aba SISTEMA no arquivo: “no sistema” marcado como não');
+        return rows;
+      }}
+  ];
+
   let pendente = null;
   async function ler(arquivo) {
     $('imp-nome').textContent = 'Lendo ' + arquivo.name + '…';
@@ -2238,11 +2384,25 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
       const X = await xlsx();
       const wb = X.read(await arquivo.arrayBuffer(), {raw: true, cellDates: false});
       const itens = [];
-      wb.SheetNames.forEach((nome) => {
+      const livro = wb.SheetNames.map((nome) => {
         const ws = wb.Sheets[nome];
-        const linhas = X.utils.sheet_to_json(ws, {defval: null, raw: true});
-        const cab = (X.utils.sheet_to_json(ws, {header: 1, range: 0})[0] || []).map((c) => String(c).trim());
+        return {nome, linhas: X.utils.sheet_to_json(ws, {defval: null, raw: true}),
+          cab: (X.utils.sheet_to_json(ws, {header: 1, range: 0})[0] || []).map((c) => String(c == null ? '' : c).trim())};
+      });
+      const rotina = livro.some((a) => ROTINAS.some((r) => tem(a.cab, r.cab)));
+      livro.forEach(({nome, linhas, cab}) => {
+        const rt = ROTINAS.find((r) => tem(cab, r.cab));
+        if (rt) {
+          const prob = {};
+          const rows = rt.conv(linhas, (p) => { prob[p] = (prob[p] || 0) + 1; }, livro);
+          const lc = lojaCol(rt.k);
+          if (lc === 'loja') rows.forEach((r) => { if (r.loja && lojasOk.size && !lojasOk.has(r.loja)) prob['loja não cadastrada (' + r.loja + ')'] = (prob['loja não cadastrada (' + r.loja + ')'] || 0) + 1; });
+          if (!rows.length) { itens.push({nome, k: rt.k, erro: 'Aba sem linhas.'}); return; }
+          itens.push({nome, k: rt.k, rows, prob, formato: rt.nome});
+          return;
+        }
         const k = reconhece(nome, cab);
+        if (!k && rotina) { itens.push({nome, info: 'Aba auxiliar, não entra no painel.'}); return; }
         if (!k) { itens.push({nome, erro: 'Não reconheci a base. Use o nome da aba e as colunas do modelo.'}); return; }
         const faltam = ESQ[k].cols.filter((c) => !OPCIONAIS.has(c) && !cab.includes(c));
         if (faltam.length) { itens.push({nome, k, erro: 'Faltam colunas: ' + faltam.join(', ')}); return; }
@@ -2264,12 +2424,14 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
       const lc = it.k ? lojaCol(it.k) : null;
       const lojas = it.rows && lc ? new Set(it.rows.map((r) => r[lc])).size : '';
       let conf;
-      if (it.erro) conf = '<span class="rg-imp-tag rg-imp-bad">✖ ' + esc(it.erro) + '</span>';
+      if (it.info) conf = '<span class="rg-imp-tag" style="color:var(--rg-muted)">— ' + esc(it.info) + '</span>';
+      else if (it.erro) conf = '<span class="rg-imp-tag rg-imp-bad">✖ ' + esc(it.erro) + '</span>';
       else {
         const ps = Object.entries(it.prob);
         conf = ps.length ? '<span class="rg-imp-tag rg-imp-warn">⚠ ' + esc(ps.map(([p, n]) => n + '× ' + p).join(' · ')) + '</span>' : '<span class="rg-imp-tag rg-imp-ok">✔ Pronta</span>';
+        if (it.formato) conf = '<span class="rg-imp-tag rg-imp-ok">📋 ' + esc(it.formato) + '</span> ' + conf;
       }
-      tr.innerHTML = '<td>' + esc(it.nome) + '</td><td>' + (it.k ? esc(BASES[it.k][0]) : '—') + '</td><td class="rg-num">' + (it.rows ? nfmt.format(it.rows.length) : '') + '</td><td>' + (it.rows ? periodo(it.rows) : '') + '</td><td class="rg-num">' + lojas + '</td><td style="white-space:normal">' + conf + '</td>';
+      tr.innerHTML = '<td>' + esc(it.nome) + '</td><td>' + (it.k ? esc(BASES[it.k][0]) : '—') + '</td><td class="rg-num">' + (it.rows ? nfmt.format(it.rows.length) : '') + '</td><td>' + (it.rows ? periodo(it.rows) : '') + '</td><td class="rg-num">' + lojas + '</td><td style="white-space:normal;min-width:300px">' + conf + '</td>';
       return tr;
     }));
     const boas = pendente.itens.filter((i) => i.rows);
@@ -2283,8 +2445,10 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
     let atual = null;
     try { atual = JSON.parse(localStorage.getItem('rg_import') || 'null'); } catch (e) { atual = null; }
     const bases = (atual && atual.bases) || {};
-    pendente.itens.filter((i) => i.rows).forEach((i) => {
-      bases[i.k] = {modo: ESQ[i.k].cols.includes('data') ? 'periodo' : 'tudo', rows: i.rows};
+    const novas = {};
+    pendente.itens.filter((i) => i.rows).forEach((i) => { novas[i.k] = (novas[i.k] || []).concat(i.rows); });
+    Object.keys(novas).forEach((k) => {
+      bases[k] = {modo: ESQ[k].cols.includes('data') ? 'periodo' : 'tudo', rows: novas[k]};
     });
     try {
       localStorage.setItem('rg_import', JSON.stringify({quando: new Date().toISOString(), arquivo: pendente.arquivo, bases}));
