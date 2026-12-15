@@ -1913,11 +1913,19 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
   const TXT = {ok: 'Dentro da meta', warn: 'Atenção', bad: 'Acima do limite'};
   function iconeDe(txt) { for (const [re, ic] of ICONES) if (re.test(txt)) return ic; return '📊'; }
   function farolDe(el) { return ['bad', 'warn', 'ok'].find((k) => el.classList.contains('rg-s-' + k)) || ''; }
-  function atualiza(card, el) {
-    const s = farolDe(el);
+  // Cartões sem meta: zero fica verde, qualquer valor acima de zero fica amarelo.
+  const ZERO_OK = /pendente|quebra|diferença negativa/i;
+  const TXT_ZERO = {ok: 'Zerado', warn: 'Verificar'};
+  function farolZero(el) {
+    const v = el.textContent.trim();
+    if (!v || v === '—' || /sem base/i.test(v)) return '';
+    return /[1-9]/.test(v) ? 'warn' : 'ok';
+  }
+  function atualiza(card, el, zero) {
+    const s = zero ? farolZero(el) : farolDe(el);
     if ((card.dataset.farol || '') === s) return;
     if (s) card.dataset.farol = s; else delete card.dataset.farol;
-    card.querySelector('.rg-k-st').textContent = s ? TXT[s] : '';
+    card.querySelector('.rg-k-st').textContent = s ? (zero ? TXT_ZERO : TXT)[s] : '';
   }
   document.querySelectorAll('.rg-kpi').forEach((card) => {
     const lbl = card.querySelector(':scope > .rg-k-l');
@@ -1930,7 +1938,9 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
     ic.textContent = iconeDe(lbl.textContent);
     card.insertBefore(top, lbl);
     top.append(ic, lbl);
-    const el = card.querySelector('[data-meta]');
+    let el = card.querySelector('[data-meta]');
+    const zero = !el && ZERO_OK.test(lbl.textContent);
+    if (zero) el = card.querySelector('.rg-k-v');
     if (!el) return;
     const f = document.createElement('span');
     f.className = 'rg-farol';
@@ -1941,8 +1951,8 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
     st.className = 'rg-k-st';
     st.setAttribute('role', 'status');
     card.append(st);
-    atualiza(card, el);
-    new MutationObserver(() => atualiza(card, el)).observe(el, {attributes: true, attributeFilter: ['class']});
+    atualiza(card, el, zero);
+    new MutationObserver(() => atualiza(card, el, zero)).observe(el, zero ? {childList: true, characterData: true, subtree: true} : {attributes: true, attributeFilter: ['class']});
   });
 })();
 </script></body>
