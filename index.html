@@ -1448,7 +1448,7 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
       const br = inR(brindes, ini, fim);
       const cl = (k) => br.filter((r) => rg.classeBr(r.tipo) === k);
       const nb = nota(brindes);
-      let pBr = null, pend = 0;
+      let pBr = null;
       L.push('');
       if (nb === null) L.push('🎁 *Brindes*', '- Sem base para o período');
       else {
@@ -1460,9 +1460,6 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
         porTipo(cl('Não controlável'));
         L.push(`- Refeições de colaboradores: ${B(rg.sum(cl('Refeição colaborador')))} (${N(rg.sum(cl('Refeição colaborador'), 'qtd'))} un.)`);
         if (fat) { pBr = rg.sum(comV(cl('Controlável'))) / fat; L.push(`- Controláveis sobre o faturamento: ${P2(pBr)}`); }
-        const pr = br.filter((r) => rg.classeBr(r.tipo) !== 'Refeição colaborador' && (r.status === 'Conferir' || r.status === 'Não justificado'));
-        pend = rg.sum(pr);
-        if (pend > 0) L.push(`- ⚠️ Pendentes de justificativa: ${B(pend)} (${rg.group(pr, 'loja', ['valor']).sort((a, b) => b.valor - a.valor).map((o) => o.loja).join(', ')})`);
         if (!loja) L.push('- Top 3 lojas (controláveis): ' + top3(cl('Controlável')));
         comparar('Brindes controláveis', brindes, (rows) => rg.sum(rows.filter((r) => rg.classeBr(r.tipo) === 'Controlável')));
       }
@@ -1514,7 +1511,6 @@ window.RG_DADOS = {"vendas":[{"loja":"BG 01","data":"2026-11-01","forma":"PAGAME
       farol('Brindes controláveis', pBr, M.brindes_ctrl);
       farol('Cancelamento salão', pSl, M.cancel_salao);
       farol('Cancelamento delivery', pDl, M.cancel_delivery);
-      if (pend > 0) at.push(`- Brindes pendentes de justificativa: ${B(pend)}`);
       const sc = cd.filter((r) => rg.catCD(r.motivo) === 'Outros / a classificar');
       if (rg.sum(sc) > 0) at.push(`- Compras sem categoria (inclui lançamento incorreto e fornecedores pelo caixa): ${B(rg.sum(sc))}`);
       const sm = rg.sum(d.filter((r) => r.motivo === '(sem motivo)'));
